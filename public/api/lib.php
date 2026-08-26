@@ -17,9 +17,13 @@ function json_out(array $payload, int $status = 200): void
     exit;
 }
 
-function fail(string $message, int $status = 400): void
+function fail(string $message, int $status = 400, ?string $code = null, array $extra = []): void
 {
-    json_out(['error' => $message], $status);
+    $payload = ['error' => $message];
+    if ($code !== null) {
+        $payload['code'] = $code;
+    }
+    json_out(array_merge($payload, $extra), $status);
 }
 
 /**
@@ -162,6 +166,32 @@ function http_fetch(string $url, array $opts = []): array
     }
 
     return $result;
+}
+
+/** Detect a target response that looks like an anti-bot or access challenge. */
+function looks_like_protection(array $response): bool
+{
+    $status  = (int) ($response['status'] ?? 0);
+    $headers = $response['headers'] ?? [];
+    $body    = strtolower(substr((string) ($response['body'] ?? ''), 0, 12_000));
+    $signals = strtolower(implode(' ', array_map('strval', $headers)));
+
+    if (in_array($status, [401, 429], true)) {
+        return true;
+    }
+    if (isset($headers['tiger-protect-security']) || isset($headers['cf-mitigated'])) {
+        return true;
+    }
+
+    $text = $signals . ' ' . $body;
+    if ($status === 403 && preg_match('~captcha|challenge|security check|access denied|forbidden|bot|robot|firewall~', $text)) {
+        return true;
+    }
+    if ($status === 503 && preg_match('~tiger.?protect|challenge|captcha|security check|cloudflare~', $text)) {
+        return true;
+    }
+
+    return false;
 }
 
 function absolutize(?string $href, string $base): ?string

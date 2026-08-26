@@ -119,9 +119,19 @@ button:disabled { opacity: .6; cursor: progress; }
 
 .mention { font-size: 13px; color: var(--gris-doux); margin-top: 16px; }
 .erreur {
-  margin-top: 16px; padding: 12px 16px; border-radius: var(--radius);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  margin-top: 16px; padding: 14px 16px; border-radius: var(--radius);
   background: #FBEDEB; color: var(--rouge); font-size: 15px;
 }
+.erreur-titre { font-size: 16px; }
+.erreur-texte { line-height: 1.45; }
+.erreur-action {
+  display: inline-flex; margin-top: 5px; padding: 9px 13px;
+  border-radius: 8px; background: var(--terracotta); color: var(--blanc-casse);
+  font-size: 14px; font-weight: 600; text-decoration: none;
+}
+.erreur-action:hover { background: var(--terracotta-f); }
+.erreur-action:focus-visible { outline: 2px solid var(--bleu-horizon); outline-offset: 2px; }
 
 /* --- Tested site --- */
 .site-teste {

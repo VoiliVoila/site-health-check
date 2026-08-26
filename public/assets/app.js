@@ -82,14 +82,41 @@ const PILIERS_SEQUENCE = [
 
 /* ---------- Requests ---------- */
 
+class ErreurAudit extends Error {
+  constructor(message, code = 'unknown', targetStatus = null) {
+    super(message);
+    this.name = 'ErreurAudit';
+    this.code = code;
+    this.targetStatus = targetStatus;
+  }
+}
+
 async function post(endpoint, corps) {
-  const r = await fetch(`${API}/${endpoint}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(corps),
-  });
+  let r;
+  try {
+    r = await fetch(`${API}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corps),
+    });
+  } catch {
+    throw new ErreurAudit(
+      "Le service d'audit est momentanément inaccessible. Réessayez dans un instant.",
+      'audit_unreachable'
+    );
+  }
+
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || 'Le test a échoué. Réessayez dans un instant.');
+  if (!r.ok) {
+    const code = data.code
+      || (r.status === 429 ? 'audit_rate_limited' : '')
+      || ([403, 503].includes(r.status) && !data.error ? 'audit_protected' : 'unknown');
+    throw new ErreurAudit(
+      data.error || 'Le test a échoué. Réessayez dans un instant.',
+      code,
+      Number.isInteger(data.target_status) ? data.target_status : null
+    );
+  }
   return data;
 }
 
@@ -204,6 +231,64 @@ function attendre(texte) {
     ? `<div class="attente"><span class="rotor"></span><span>${echappe(texte)}</span></div>`
     : '';
   peindre();
+}
+
+const LIEN_ACCELERATION = 'https://lajetee.fr/maintenance-site-wordpress/';
+const LIEN_ERREUR_HTTP = 'https://lajetee.fr/messages-d-erreur-site-internet/';
+const DELAI_AUDIT = 8;
+
+function configErreur(err) {
+  const status = Number.isInteger(err.targetStatus) ? err.targetStatus : null;
+  const configs = {
+    target_timeout: {
+      titre: 'Votre site met trop de temps à répondre',
+      texte: `Nous avons attendu ${DELAI_AUDIT} secondes sans obtenir sa page d'accueil. Il n'est pas forcément hors ligne, mais le délai est trop long pour produire un audit fiable.`,
+      action: 'Faire accélérer mon site',
+      href: LIEN_ACCELERATION,
+    },
+    target_unreachable: {
+      titre: 'Impossible de joindre ce site',
+      texte: "Il est peut-être hors ligne, temporairement inaccessible ou protégé contre les outils d'analyse.",
+    },
+    target_protected: {
+      titre: "Le site protège l'accès des outils d'analyse",
+      texte: status
+        ? `Il refuse les requêtes de l'audit (HTTP ${status}). Le site doit autoriser ce type de consultation pour que le bilan soit fiable.`
+        : "Le site refuse les requêtes de l'audit. Sa protection anti-robots empêche de produire un bilan fiable.",
+    },
+    target_http_error: {
+      titre: status ? `Le site renvoie une erreur HTTP ${status}` : 'Le site renvoie une erreur HTTP',
+      texte: "Le serveur de votre site signale un problème. Cet article explique ce que signifie cette erreur et quoi vérifier.",
+      action: 'Comprendre cette erreur',
+      href: LIEN_ERREUR_HTTP,
+    },
+    audit_protected: {
+      titre: "Le service d'audit est temporairement protégé",
+      texte: "La protection du serveur a renvoyé un contrôle au lieu du résultat. Réessayez depuis une connexion sans VPN ou plus tard.",
+    },
+    audit_unreachable: {
+      titre: "Le service d'audit est momentanément inaccessible",
+      texte: 'Réessayez dans un instant.',
+    },
+    audit_rate_limited: {
+      titre: 'Trop de tests lancés récemment',
+      texte: "La limite de sécurité a été atteinte pour cette connexion. Réessayez dans une heure.",
+    },
+  };
+  return configs[err.code] || {
+    titre: 'Le test a échoué',
+    texte: err.message || 'Réessayez dans un instant.',
+  };
+}
+
+function afficheErreur(err) {
+  const root = $('#erreur');
+  const config = configErreur(err);
+  const action = config.href
+    ? `<a class="erreur-action" href="${config.href}" target="_blank" rel="noopener">${echappe(config.action)}</a>`
+    : '';
+  root.innerHTML = `<strong class="erreur-titre">${echappe(config.titre)}</strong><span class="erreur-texte">${echappe(config.texte)}</span>${action}`;
+  root.hidden = false;
 }
 
 /* ---------- Result-free analysis reveal ---------- */
@@ -471,8 +556,7 @@ $('#form').addEventListener('submit', async (e) => {
     etat.revealRun += 1;
     attendre(null);
     $('#analyse-reveal').hidden = true;
-    $('#erreur').textContent = err.message;
-    $('#erreur').hidden = false;
+    afficheErreur(err);
   } finally {
     $('#lancer').disabled = false;
   }

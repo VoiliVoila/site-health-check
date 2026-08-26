@@ -39,10 +39,35 @@ set_time_limit(60);
 $home = http_fetch($url, ['follow' => true, 'max' => 900_000]);
 
 if ($home['error'] || $home['status'] === 0) {
-    fail("Impossible de joindre ce site. Il est peut-être hors ligne, ou protégé contre les outils d'analyse.", 422);
+    if (($home['errno'] ?? 0) === CURLE_OPERATION_TIMEDOUT) {
+        fail(
+            "Votre site met trop de temps à répondre pour être audité. Nous avons attendu " . TIMEOUT . " secondes sans obtenir sa page d'accueil.",
+            422,
+            'target_timeout'
+        );
+    }
+    fail(
+        "Impossible de joindre ce site. Il est peut-être hors ligne, ou protégé contre les outils d'analyse.",
+        422,
+        'target_unreachable'
+    );
 }
 if ($home['status'] >= 400) {
-    fail("Ce site répond par une erreur {$home['status']}. Vérifiez l'adresse.", 422);
+    $targetStatus = (int) $home['status'];
+    if (looks_like_protection($home)) {
+        fail(
+            "Ce site refuse les requêtes de l'outil d'analyse (HTTP {$targetStatus}). Sa protection anti-robots empêche de produire un bilan fiable.",
+            422,
+            'target_protected',
+            ['target_status' => $targetStatus]
+        );
+    }
+    fail(
+        "Ce site répond par une erreur HTTP {$targetStatus}. Vérifiez son état ou sa configuration.",
+        422,
+        'target_http_error',
+        ['target_status' => $targetStatus]
+    );
 }
 
 $finalUrl = $home['url'];
