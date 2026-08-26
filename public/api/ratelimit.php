@@ -36,7 +36,7 @@ function rate_limit_or_fail(): void
     $hits = array_values(array_filter($hits, fn($t) => $now - $t < RL_FENETRE));
 
     if (count($hits) >= RL_MAX) {
-        fail('Trop de tests lancés depuis cette connexion. Réessayez dans une heure.', 429);
+        fail('Trop de tests lancés depuis cette connexion. Réessayez dans une heure.', 429, 'audit_rate_limited');
     }
 
     $hits[] = $now;
