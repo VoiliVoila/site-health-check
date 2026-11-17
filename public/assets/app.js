@@ -22,6 +22,7 @@ const etat = {
   attente: '',
   revealRun: 0,
   revealData: {},
+  revealReady: {},
 };
 
 const PILIERS_SEQUENCE = [
@@ -422,6 +423,19 @@ function pauseAnalyse(duree) {
   return new Promise((resolve) => setTimeout(resolve, duree));
 }
 
+function attendDonneesAnalyse(id, run) {
+  return new Promise((resolve) => {
+    const verifier = () => {
+      if (run !== etat.revealRun || etat.revealReady[id]) {
+        resolve(run === etat.revealRun);
+        return;
+      }
+      setTimeout(verifier, 80);
+    };
+    verifier();
+  });
+}
+
 async function animeAnalyse(run) {
   const reduit = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dureeEtape = reduit ? 180 : 420;
@@ -439,6 +453,8 @@ async function animeAnalyse(run) {
       statutAnalyse(pilier.id, { index, etat: 'en-cours' });
       await pauseAnalyse(dureeEtape);
       if (run !== etat.revealRun) return;
+      const donneesRecues = await attendDonneesAnalyse(pilier.id, run);
+      if (!donneesRecues) return;
       statutAnalyse(pilier.id, { index, etat: 'terminee' });
       await pauseAnalyse(pauseEntreLignes);
     }
@@ -500,6 +516,7 @@ $('#form').addEventListener('submit', async (e) => {
   etat.deverrouille = false;
   etat.attente = '';
   etat.revealData = {};
+  etat.revealReady = {};
   etat.revealRun += 1;
   etat.url = url;
   $('#global').hidden = true;
@@ -525,12 +542,14 @@ $('#form').addEventListener('submit', async (e) => {
     $('#badge-wp').hidden = !visi.wordpress;
     etat.piliers.push(...visi.piliers.map((p) => ({ ...p, verrouille: false })));
     etat.revealData.visibilite = visi.piliers[0] || null;
+    etat.revealReady.visibilite = true;
     peindre();
     actualiseCarteAnalyse('visibilite');
 
     const secu = await post('scan.php', { url, groupe: 'securite' });
     etat.piliers.push(...secu.piliers.map((p) => ({ ...p, verrouille: false })));
     etat.revealData.securite = secu.piliers[0] || null;
+    etat.revealReady.securite = true;
     peindre();
     actualiseCarteAnalyse('securite');
 
@@ -540,12 +559,14 @@ $('#form').addEventListener('submit', async (e) => {
     const [entretien, perf] = await Promise.all([entretienPromise, pagespeed]);
     etat.piliers.push(...entretien.piliers.map((p) => ({ ...p, verrouille: true })));
     etat.revealData.entretien = entretien.piliers[0] || null;
+    etat.revealReady.entretien = true;
     actualiseCarteAnalyse('entretien');
 
     if (perf && perf.piliers) {
       etat.piliers.push(...perf.piliers.map((p) => ({ ...p, verrouille: true })));
     }
     etat.revealData.performance = perf?.piliers?.[0] || null;
+    etat.revealReady.performance = true;
     actualiseCarteAnalyse('performance');
 
     await revealSequence;
