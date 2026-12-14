@@ -172,6 +172,7 @@
       <form id="form-email" novalidate>
         <label class="visuellement-cache" for="email">Votre e-mail</label>
         <input id="email" type="email" autocomplete="email" placeholder="vous@votre-site.fr" required>
+        <div class="visuellement-cache" aria-hidden="true"><label for="website">Site web</label><input id="website" tabindex="-1" autocomplete="off"></div>
         <button type="submit" id="deverrouiller">Afficher mon bilan complet</button>
         <label class="consentement">
           <input type="checkbox" id="consent" required>
@@ -180,6 +181,7 @@
       </form>
       <p class="erreur" id="erreur-email" hidden></p>
     </div>
+    <p class="erreur" id="mail-statut" role="status" hidden></p>
 
     <div id="global" class="global" hidden>
       <div class="global-score"><span id="global-valeur">—</span><small>/100</small></div>
@@ -207,6 +209,6 @@
   </p>
 </footer>
 
-<script src="assets/app.js?v=4"></script>
+<script src="assets/app.js?v=7"></script>
 </body>
 </html>

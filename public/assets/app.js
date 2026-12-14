@@ -23,6 +23,7 @@ const etat = {
   revealRun: 0,
   revealData: {},
   revealReady: {},
+  auditTokens: {},
 };
 
 const PILIERS_SEQUENCE = [
@@ -517,10 +518,12 @@ $('#form').addEventListener('submit', async (e) => {
   etat.attente = '';
   etat.revealData = {};
   etat.revealReady = {};
+  etat.auditTokens = {};
   etat.revealRun += 1;
   etat.url = url;
   $('#global').hidden = true;
   $('#verrou').hidden = true;
+  $('#mail-statut').hidden = true;
   $('#analyse-reveal').hidden = true;
   $('#analyse-reveal').innerHTML = '';
   $('#site-url').textContent = 'Analyse en cours…';
@@ -538,6 +541,7 @@ $('#form').addEventListener('submit', async (e) => {
     // The analysis thread starts immediately. The first two responses fill
     // their results as soon as they arrive; the last two stay result-free.
     const visi = await post('scan.php', { url, groupe: 'visibilite' });
+    etat.auditTokens.visibilite = visi.audit_token;
     $('#site-url').textContent = visi.url;
     $('#badge-wp').hidden = !visi.wordpress;
     etat.piliers.push(...visi.piliers.map((p) => ({ ...p, verrouille: false })));
@@ -547,6 +551,7 @@ $('#form').addEventListener('submit', async (e) => {
     actualiseCarteAnalyse('visibilite');
 
     const secu = await post('scan.php', { url, groupe: 'securite' });
+    etat.auditTokens.securite = secu.audit_token;
     etat.piliers.push(...secu.piliers.map((p) => ({ ...p, verrouille: false })));
     etat.revealData.securite = secu.piliers[0] || null;
     etat.revealReady.securite = true;
@@ -554,15 +559,16 @@ $('#form').addEventListener('submit', async (e) => {
     actualiseCarteAnalyse('securite');
 
     // The last two pillars are analysed while their controls are staged.
-    const entretienPromise = post('scan.php', { url, groupe: 'entretien' });
-
-    const [entretien, perf] = await Promise.all([entretienPromise, pagespeed]);
+    const entretien = await post('scan.php', { url, groupe: 'entretien' });
+    etat.auditTokens.entretien = entretien.audit_token;
     etat.piliers.push(...entretien.piliers.map((p) => ({ ...p, verrouille: true })));
     etat.revealData.entretien = entretien.piliers[0] || null;
     etat.revealReady.entretien = true;
     actualiseCarteAnalyse('entretien');
 
+    const perf = await pagespeed;
     if (perf && perf.piliers) {
+      etat.auditTokens.performance = perf.audit_token;
       etat.piliers.push(...perf.piliers.map((p) => ({ ...p, verrouille: true })));
     }
     etat.revealData.performance = perf?.piliers?.[0] || null;
@@ -597,13 +603,11 @@ $('#form-email').addEventListener('submit', async (e) => {
 
   $('#deverrouiller').disabled = true;
   try {
-    const resultats = etat.piliers.map((p) => ({
-      id: p.id, titre: p.titre, score: p.score,
-      indicateurs: p.indicateurs.map((i) => ({
-        id: i.id, label: i.label, status: i.status, verdict: i.verdict,
-      })),
-    }));
-    await post('lead.php', { email, url: etat.url, consent, resultats, score: scoreGlobal() });
+    const reponse = await post('lead.php', { email, url: etat.url, consent, tokens: etat.auditTokens, website: $('#website').value });
+    if (!reponse.mail_sent) {
+      $('#mail-statut').textContent = "Le bilan est affiché, mais son e-mail n'a pas pu être envoyé.";
+      $('#mail-statut').hidden = false;
+    }
     etat.deverrouille = true;
 
     $('#verrou').hidden = true;

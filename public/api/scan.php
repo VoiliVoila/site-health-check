@@ -97,14 +97,16 @@ $piliers = [
 $p           = $piliers[$groupe];
 $indicateurs = ($p['calcul'])();
 
-json_out([
-    'url'       => $finalUrl,
-    'wordpress' => $isWp,
-    'piliers'   => [[
+$pillar = [
         'id'          => $groupe,
         'titre'       => $p['titre'],
         'question'    => $p['question'],
         'score'       => pillar_score($indicateurs),
         'indicateurs' => $indicateurs,
-    ]],
+    ];
+json_out([
+    'url'       => $finalUrl,
+    'audit_token' => issue_audit_token($url, $pillar),
+    'wordpress' => $isWp,
+    'piliers'   => [$pillar],
 ]);

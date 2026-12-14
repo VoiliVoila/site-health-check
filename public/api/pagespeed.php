@@ -46,12 +46,14 @@ if ($ind === null) {
     ]);
 }
 
-json_out([
-    'piliers' => [[
+$pillar = [
         'id'          => 'performance',
         'titre'       => 'Performance',
         'question'    => 'Vos visiteurs attendent-ils ?',
         'score'       => pillar_score($ind),
         'indicateurs' => $ind,
-    ]],
+    ];
+json_out([
+    'audit_token' => issue_audit_token($url, $pillar),
+    'piliers' => [$pillar],
 ]);

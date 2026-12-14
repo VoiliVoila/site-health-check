@@ -10,8 +10,7 @@ Built as a lead magnet: the first pillars are shown for free, the full report is
 unlocked with an email. The UI is in French (its intended audience); the code
 and documentation are in English.
 
-> **Status:** production-ready. Designed to run on its own (sub)domain
-> (e.g. `audit.lajetee.fr`).
+Designed to run on its own (sub)domain, for example `audit.example.com`.
 
 ## What it checks
 
@@ -111,6 +110,14 @@ Run the engine from the command line, without the UI:
 docker run --rm -v "$PWD":/app -w /app php:8.3-cli php test-cli.php https://example.com
 ```
 
+Run the local regression tests in a development container with PHP and Node.js:
+
+```bash
+php tests/lead-store-recovery.php
+php tests/mail-quota.php
+node tests/reveal-flow.cjs
+```
+
 ## Expert report (private)
 
 The public tool reports each finding as a plain-language consequence. The **same
@@ -144,7 +151,8 @@ The tool makes outbound requests to URLs supplied by strangers. Two guards:
   private, loopback or link-local address (including cloud metadata endpoints).
   Revalidated on **every** redirect, since a redirect could otherwise bypass
   the check.
-- **Rate limiting**: 20 scans per IP per hour (`ratelimit.php`).
+- **Rate limiting**: 20 API requests per IP per hour, shared by scans and lead submissions. Mail submissions have additional hourly limits of 5 per IP, 2 per recipient and 50 overall. The mail limits are atomic and fail closed if storage is unavailable.
+- **Mail abuse controls**: each completed scan stores its result for 30 minutes and issues a token bound to the requested URL. The maintenance token is single-use; the server builds the report from stored results rather than submitted scores. A hidden honeypot and bounded payload validation add friction; they do not prove ownership of the email address or replace a challenge if abuse persists. Temporary token and rate-limit files are kept outside the web root.
 
 Cross-origin requests are refused by default. Set the `CHECK_ALLOW_ORIGIN`
 environment variable only if you serve the front end from a different origin
@@ -152,8 +160,13 @@ than the API.
 
 ## Data & privacy
 
-`lead.php` requires explicit consent, stores only the email address, the tested
-URL and a timestamp (as proof of consent), and never sends automated marketing.
+`lead.php` requires explicit consent and stores the email address, tested URL,
+timestamp, and the server-generated score and results. The visitor
+receives an automated recap with links to services. Mail acceptance by the SMTP
+relay is not proof of final delivery.
+
+Contact and report writes use a recovery journal in `data/`. An interrupted
+write is completed before the next submission; recovery does not resend email.
 
 ## License
 

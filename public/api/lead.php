@@ -1,12 +1,11 @@
 <?php
 /**
- * POST /api/lead.php  { email, url, consent, resultats?, score? }
+ * POST /api/lead.php  { email, url, consent, tokens }
  *
  * Unlocks the remaining pillars and records the contact.
- * GDPR: explicit consent required, email and URL only, timestamp kept as
- * proof of consent.
+ * Explicit consent is required; contact details and scan results are stored.
  *
- * Three outputs:
+ * Four outputs:
  *   1. leads.csv           — the contact line (as before)
  *   2. data/reports/       — full scan results as JSON (for follow-up)
  *   3. Internal email      — enriched with scores and key findings
@@ -17,6 +16,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/ratelimit.php';
+require_once __DIR__ . '/lead-store.php';
 
 if ($allowOrigin = getenv('CHECK_ALLOW_ORIGIN')) {
     header('Access-Control-Allow-Origin: ' . $allowOrigin);
@@ -31,12 +31,14 @@ rate_limit_or_fail();
 
 $config = require __DIR__ . '/../../config.php';
 
-$input     = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+$raw = file_get_contents('php://input', false, null, 0, 32769);
+if ($raw === false || strlen($raw) > 32768) fail('Demande trop volumineuse.', 413);
+$input = json_decode($raw, true);
+if (!is_array($input)) fail('Demande invalide.', 422);
+if (!is_string($input['email'] ?? null) || !is_string($input['url'] ?? null)) fail('Demande invalide.', 422);
 $email     = trim((string) ($input['email'] ?? ''));
 $url       = trim((string) ($input['url'] ?? ''));
-$consent   = (bool) ($input['consent'] ?? false);
-$resultats = $input['resultats'] ?? [];
-$score     = isset($input['score']) ? (int) $input['score'] : null;
+$consent   = ($input['consent'] ?? false) === true;
 
 if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
     fail('Adresse e-mail invalide.', 422);
@@ -44,60 +46,60 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
 if (!$consent) {
     fail('Le consentement est nécessaire pour recevoir le rapport.', 422);
 }
-
-/* ---- 1. leads.csv ---- */
-
+if (!empty($input['website'])) fail('Demande invalide.', 422);
+if (strlen($url) > 2048 || preg_match('/[\x00-\x1f\x7f]/', $url)) fail('Adresse invalide.', 422);
+$url = normalize_url($url);
+$tokens = $input['tokens'] ?? null;
+$groups = ['visibilite', 'securite', 'entretien', 'performance'];
+if (!is_array($tokens) || array_diff(array_keys($tokens), $groups) || count($tokens) < 3 || count($tokens) > 4) fail('Relancez le bilan avant de demander son envoi.', 422, 'invalid_audit_token');
+foreach (['visibilite', 'securite', 'entretien'] as $group) {
+    if (!is_string($tokens[$group] ?? null)) fail('Relancez le bilan avant de demander son envoi.', 422, 'invalid_audit_token');
+}
+if (count(array_filter($tokens, 'is_string')) !== count($tokens) || count(array_unique($tokens)) !== count($tokens)) fail('Relancez le bilan avant de demander son envoi.', 422, 'invalid_audit_token');
 $dir = __DIR__ . '/../../data';
-if (!is_dir($dir)) {
-    @mkdir($dir, 0755, true);
-}
-
-$ligne = [date('c'), $email, $url, 'consentement-explicite'];
-$fichier = $dir . '/leads.csv';
-$nouveau = !is_file($fichier);
-if ($fh = @fopen($fichier, 'a')) {
-    if (flock($fh, LOCK_EX)) {
-        if ($nouveau) {
-            fputcsv($fh, ['date', 'email', 'site_teste', 'consentement']);
-        }
-        fputcsv($fh, $ligne);
-        flock($fh, LOCK_UN);
+if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) lead_storage_error();
+$storageLock = @fopen($dir . '/lead-transaction.lock', 'c+');
+if (!$storageLock || !flock($storageLock, LOCK_EX)) lead_storage_error();
+recover_lead_transaction($dir);
+[$primaryFile, $primary] = open_audit_token($tokens['entretien'], $url);
+$resultats = [];
+foreach ($groups as $group) {
+    if (!isset($tokens[$group])) continue;
+    if ($group === 'entretien') {
+        $entry = $primary;
+    } else {
+        [$fh, $entry] = open_audit_token($tokens[$group], $url, true);
+        flock($fh, LOCK_UN); fclose($fh);
     }
-    fclose($fh);
+    if (($entry['pillar']['id'] ?? null) !== $group) fail('Relancez le bilan avant de demander son envoi.', 422, 'invalid_audit_token');
+    $resultats[] = $entry['pillar'];
 }
+$scores = array_values(array_filter(array_column($resultats, 'score'), fn($s) => $s !== null));
+$score = $scores ? (int) round(array_sum($scores) / count($scores)) : null;
+mail_limit_or_fail($email);
 
-/* ---- 2. Store report JSON ---- */
-
-if (!empty($resultats)) {
-    $reportDir = $dir . '/reports';
-    if (!is_dir($reportDir)) {
-        @mkdir($reportDir, 0755, true);
-    }
-    $host = parse_url($url, PHP_URL_HOST) ?: parse_url("https://{$url}", PHP_URL_HOST) ?: 'unknown';
-    $slug = preg_replace('~[^a-z0-9.-]~', '_', strtolower($host));
-    $reportFile = $reportDir . '/' . $slug . '_' . date('Y-m-d_His') . '.json';
-    @file_put_contents($reportFile, json_encode([
-        'date'      => date('c'),
-        'email'     => $email,
-        'url'       => $url,
-        'score'     => $score,
-        'piliers'   => $resultats,
-    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
-}
+store_lead($dir, $tokens['entretien'], [
+    'date' => date('c'), 'email' => $email, 'url' => $url,
+    'score' => $score, 'piliers' => $resultats,
+], [date('c'), $email, $url, 'consentement-explicite']);
+flock($primaryFile, LOCK_UN); fclose($primaryFile);
+flock($storageLock, LOCK_UN); fclose($storageLock);
 
 /* ---- 3. Internal notification (enriched) ---- */
 
+$internalSent = false;
 if (!empty($config['notify_to'])) {
     $body = build_internal_email($url, $email, $score, $resultats);
     $subject = utf8_subject('Check santé — ' . ($score !== null ? "{$score}/100" : 'nouveau test') . ' : ' . $url);
-    send_application_email($config, $config['notify_to'], $subject, $body);
+    $internalSent = send_application_email($config, $config['notify_to'], $subject, $body);
 }
 
 /* ---- 4. Visitor recap email ---- */
 
+$visitorSent = false;
 if (!empty($config['notify_from'])) {
     $visitorBody = build_visitor_email($url, $score, $resultats);
-    send_application_email(
+    $visitorSent = send_application_email(
         $config,
         $email,
         utf8_subject("Votre bilan de santé : {$url}"),
@@ -106,7 +108,9 @@ if (!empty($config['notify_from'])) {
     );
 }
 
-json_out(['ok' => true]);
+if (!$internalSent) error_log('Audit internal notification was not sent');
+if (!$visitorSent) error_log('Audit visitor recap was not sent');
+json_out(['ok' => true, 'mail_sent' => $visitorSent]);
 
 function utf8_subject(string $s): string
 {
